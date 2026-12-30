@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Deck mock-ups</title>
+<meta name="claude:search" content="Playable mock-up of a two-channel DJ controller in two looks: a vim-style terminal with split windows, and a grey Minesweeper-style window with raised tiles, red counters and a smiley. Hold a key to grab a knob, fader or record and move the mouse to turn it. Silent interface study for a keyboard and mouse DJ app.">
+<meta name="viewport" content="width=device-width">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=VT323&display=swap">
+<style>
+@font-face{font-family:"Pixelated MS Sans Serif";src:url(https://unpkg.com/98.css@0.1.20/dist/ms_sans_serif.woff2) format("woff2")}
+@font-face{font-family:"Pixelated MS Sans Serif";font-weight:700;src:url(https://unpkg.com/98.css@0.1.20/dist/ms_sans_serif_bold.woff2) format("woff2")}
+html,body{height:100%}
+body{margin:0;background:#000;overflow:hidden;user-select:none;-webkit-user-select:none}
+canvas{display:block;width:100%;height:100%;touch-action:none;cursor:default}
+</style>
+</head>
+<body>
+<canvas id="cv" role="img" aria-label="Two DJ decks and a mixer. Hold a key to grab a control and move the mouse to turn it."></canvas>
+<script>
+{
+const cv=document.getElementById('cv'), g=cv.getContext('2d'), calm=matchMedia('(prefers-reduced-motion: reduce)').matches;
+const cl=(v,a=0,b=1)=>Math.min(b,Math.max(a,v)), fr=v=>v-Math.floor(v), TAU=Math.PI*2;
+
+/* ---------- keys ---------- */
+const K={}, add=(c,ids)=>c.split(' ').forEach((k,i)=>K[k]=ids[i]), eight=p=>[0,1,2,3,4,5,6,7].map(n=>p+n);
+add('KeyQ KeyW KeyE KeyR KeyT KeyA KeyS KeyD KeyF KeyG',['hi0','mid0','low0','flt0','vol0','hi1','mid1','low1','flt1','vol1']);
+add('KeyZ KeyX KeyC KeyV KeyB',['jog0','jog1','xf','tmp0','tmp1']);
+add('Digit1 Digit2 Digit3 Digit4 Digit5 Digit6',['cue0','play0','cue1','play1','ph0','ph1']);
+add('Digit7 Digit8 Digit9 Digit0 KeyU KeyI KeyO KeyP',eight('pad0')); add('KeyJ KeyK KeyL Semicolon KeyM Comma Period Slash',eight('pad1'));
+add('KeyY KeyH KeyN ShiftLeft ShiftRight',['loop0','loop1','fxon','shift','shift']);
+const CAP={}; for(const c in K) CAP[K[c]]=({Semicolon:';',Comma:',',Period:'.',Slash:'/'})[c]||c.slice(-1);
+const kind=id=>id.replace(/\d+$/,''), deck=id=>+(id.match(/\d/)||[0])[0];
+const WORD={trim:'trim',hi:'high',mid:'mid',low:'low',flt:'filter',vol:'volume',tmp:'tempo',jog:'record',xf:'crossfader',mic:'mic',hmix:'phones mix',hlev:'phones level',mast:'master',fxd:'fx depth',brw:'browse'};
+const turn=id=>kind(id) in WORD&&kind(id)!=='jog', bip=id=>/^(trim|hi|mid|low|flt|tmp|xf|hmix)\d?$/.test(id);
+
+/* ---------- state ---------- */
+const TR=[['low tide',124,'4A'],['glasshouse',126,'5A'],['paper moon',122,'8B'],['night bus',128,'11A'],['salt flats',125,'4B'],['second sun',130,'2A']];
+const LEN=512, CUES=[0,16,32,64,96,128,192,256], RANGE=[6,10,16,50], MODES=['cue','fx1','jump','smpl','keys','fx2','loop','shift'], JUMP=[-1,1,-2,2,-4,4,-8,8], SIZES=[.25,.5,1,2,4,8,16,32];
+const FX=['echo','reverb','flanger','phaser','roll','trans'], BEATS=['1/8','1/4','1/2','1','2','4','8'], ROUTE=['1','2','1&2'];
+const val={trim0:.5,hi0:.5,mid0:.5,low0:.5,flt0:.5,vol0:.92,trim1:.5,hi1:.5,mid1:.42,low1:0,flt1:.5,vol1:.85,xf:.5,tmp0:.5,tmp1:.5-.2646/2,mic:0,hmix:.3,hlev:.7,mast:.75,fxd:.4,brw:.45};
+const show={...val}, glow={}, raw={}, fx={n:0,b:2,r:1,on:false}; let mcue=false;
+const mk=(t,pos,cue,ph)=>({t,bpm:TR[t][1],pos,cue,ph,on:!calm,rate:calm?0:1,bend:0,hv:0,rg:0,mode:0,loop:null,sync:false});
+const D=[mk(0,36,32,false),mk(1,132,128,true)]; D[1].sync=true;
+let U={x:0,y:0,sx:1,sy:1}, held=[], touch=false, demo=!calm, said='';
+const speed=d=>1+(val['tmp'+d]-.5)*2*RANGE[D[d].rg]/100, bpm=d=>D[d].bpm*speed(d), isH=id=>held.includes(id);
+const setLoop=(d,n,at=Math.floor(d.pos))=>{d.loop={s:at,n}};
+
+const press=id=>{
+  glow[id]=1; const i=deck(id), d=D[i], o=D[1-i], n=+id.slice(-1), sh=isH('shift'), k=/^(pad|mode)/.test(id)?id.replace(/\d/g,''):kind(id); let s='';
+  if(k==='play'){d.on=!d.on;s=d.on?'play':'stop'}
+  else if(k==='cue'){s='cue'; if(sh){d.pos=0;s='back to start'} else if(d.on){d.on=false;d.pos=d.cue;d.rate=0} else if(Math.abs(d.pos-d.cue)<.02) d.on=d.pre=true; else {d.cue=d.pos;s='cue set'}}
+  else if(k==='ph'){d.ph=!d.ph;s='phones '+(d.ph?'on':'off')}
+  else if(k==='in'){d.li=Math.round(d.pos*4)/4;s='loop in'}
+  else if(k==='out'){if(d.li!=null&&d.pos>d.li){setLoop(d,Math.max(.25,Math.round((d.pos-d.li)*4)/4),d.li);s='loop out'}}
+  else if(k==='loop'){d.loop?d.loop=null:setLoop(d,4);s=d.loop?'loop 4 beats':'loop off'}
+  else if(k==='half'||k==='dbl'){if(d.loop){d.loop.n=cl(d.loop.n*(k==='dbl'?2:.5),.25,32);s='loop '+d.loop.n+' beats'}}
+  else if(k==='sync'){if(sh){const b=bpm(i);d.rg=(d.rg+1)%4;val['tmp'+i]=cl(.5+(b/d.bpm-1)*50/RANGE[d.rg]);s='tempo range '+RANGE[d.rg]+'%'}
+    else {d.sync=!d.sync;s='sync '+(d.sync?'on':'off');if(d.sync){val['tmp'+i]=cl(.5+(bpm(1-i)/d.bpm-1)*50/RANGE[d.rg]);let p=fr(o.pos)-fr(d.pos);d.pos+=p>.5?p-1:p<-.5?p+1:p}}}
+  else if(k==='mode'){d.mode=n+(sh?4:0);s='pads: '+MODES[d.mode]}
+  else if(k==='pad'){const m=d.mode; if(m===0){d.loop=null;d.pos=CUES[n]+fr(d.pos);s='hot cue '+(n+1)} else if(m===2){d.loop=null;d.pos=Math.max(0,d.pos+JUMP[n]);s='jump '+JUMP[n]} else if(m===6){d.loop&&d.loop.n===SIZES[n]?d.loop=null:setLoop(d,SIZES[n]);s='loop '+(d.loop?SIZES[n]:'off')} else s=MODES[m]+' '+(n+1)}
+  else if(k==='load'){const t=sel();Object.assign(d,{t,bpm:TR[t][1],pos:0,cue:0,on:false,rate:0,loop:null,sync:false});s='load '+TR[t][0]}
+  else if(id==='mcue') mcue=!mcue; else if(id==='fxsel') fx.n=(fx.n+(sh?5:1))%6; else if(id==='fxch') fx.r=(fx.r+1)%3;
+  else if(id==='bdn') fx.b=cl(fx.b-1,0,6); else if(id==='bup') fx.b=cl(fx.b+1,0,6); else if(id==='fxon') fx.on=!fx.on;
+  if(/^(fx|b[du])/.test(id)&&!turn(id)) said=`${FX[fx.n]} ${BEATS[fx.b]} beat on ${ROUTE[fx.r]} ${fx.on?'on':'off'}`; else if(s) said=`deck ${i+1} ${s}`;
+};
+const sel=()=>Math.min(TR.length-1,Math.floor(val.brw*TR.length));
+const grab=id=>{if(!isH(id)) held.push(id); press(id)};
+const drop=id=>{held=held.filter(h=>h!==id); if(/^cue/.test(id)){const d=D[deck(id)]; if(d.pre){d.pre=d.on=false;d.pos=d.cue;d.rate=0}}};
+const wake=()=>{if(demo){demo=false;held=[];D[1].bend=0}};
+const nudge=(id,d,k)=>{
+  if(raw[id]==null) raw[id]=val[id]; raw[id]=cl(raw[id]+d*(k||(/^tmp/.test(id)?.0011:.0034)));
+  const c=bip(id)&&Math.abs(raw[id]-.5)<.022; val[id]=c?.5:raw[id]; if(/^tmp/.test(id)) D[deck(id)].sync=false};
+const move=(dx,dy)=>{
+  held.filter(h=>/^jog/.test(h)).forEach(j=>{const d=D[deck(j)]; if(touch) d.hv+=dx*.011; else d.bend=cl(d.bend+dx*.0016,-.35,.35)});
+  const t=held.filter(turn), along=id=>id==='xf'?dx:/^tmp/.test(id)?dy:dx-dy; if(!t.length) return;
+  if(direct&&grip) return nudge(direct,direct==='xf'?dx:/^vol/.test(direct)?-dy:dy,1/grip); // dragged faders stay under the cursor
+  if(t.length===1) nudge(t[0],along(t[0]));
+  else if(kind(t[0])===kind(t[1])){const m=along(t[0]);nudge(t[0],m);nudge(t[1],-m)}
+  else {nudge(t[0],/^tmp/.test(t[0])?dy:-dy);nudge(t[1],dx)}};
+
+/* ---------- input ---------- */
+addEventListener('keydown',e=>{
+  if(e.metaKey||e.ctrlKey||e.altKey) return;
+  if(e.code==='Backquote'){if(!e.repeat&&!look) setTheme(theme+1);return}
+  const id=K[e.code]; if(!id) return; e.preventDefault(); if(e.repeat) return; wake(); delete raw[id]; grab(id)});
+addEventListener('keyup',e=>{const id=K[e.code]; if(id) drop(id)});
+addEventListener('blur',()=>{held.slice().forEach(drop);touch=false});
+let hits=[], direct=null, grip=0, lx=null, ly=null;
+const lock=async()=>{try{await cv.requestPointerLock({unadjustedMovement:true})}catch{try{await cv.requestPointerLock()}catch{}}};
+cv.addEventListener('pointerdown',e=>{
+  wake(); window.focus(); if(held.some(h=>h!=='shift')){touch=true;return} if(document.pointerLockElement) return;
+  const x=(e.clientX-U.x)/U.sx, y=(e.clientY-U.y)/U.sy, h=hits.filter(h=>x>=h.x&&x<h.x+h.w&&y>=h.y&&y<h.y+h.h).pop(); if(!h) return;
+  if(h.id==='lock') return void lock(); if(h.id==='theme') return void setTheme(theme+1); if(h.id==='look') return void (location.hash=look?'vim':'winmine');
+  direct=h.id; grip=h.len?h.len*(h.id==='xf'?U.sx:U.sy):0; delete raw[h.id]; touch=/^jog/.test(h.id); lx=e.clientX; ly=e.clientY; cv.setPointerCapture(e.pointerId); grab(h.id)});
+addEventListener('pointermove',e=>{let dx=e.movementX,dy=e.movementY; if(e.pointerType==='touch'||direct){dx=lx==null?0:e.clientX-lx;dy=lx==null?0:e.clientY-ly;lx=e.clientX;ly=e.clientY} if(!demo&&held.length) move(dx,dy)});
+const up=()=>{touch=false;lx=null;if(direct){drop(direct);direct=null}}; addEventListener('pointerup',up); addEventListener('pointercancel',up);
+
+/* ---------- made-up music, only for the picture ---------- */
+const hash=n=>fr(Math.sin(n*127.1+11.7)*43758.5453);
+const PART=['intro','intro','verse','verse','build','break','drop','drop','verse','verse','build','drop'];
+const bands=(d,b)=>{
+  if(b<0||b>=LEN) return [0,0,0]; const t=D[d].t, i=Math.floor(b), f=b-i, s=Math.floor(b*4), sf=fr(b*4), brk=Math.floor(i/16)%12===5;
+  const kick=brk?0:Math.exp(-f*5.5), bass=brk?.15:hash(s%16+t*31)>.55?.6*Math.exp(-sf*1.6):0, stab=hash(s%32+t*77+5)>.62?Math.exp(-sf*1.3):.12;
+  return [Math.max(kick,bass),brk?.45+.4*stab:.2+.6*stab,Math.max(.85*Math.exp(-fr(b+.5)*7),.4*Math.exp(-sf*3),i%2?.8*Math.exp(-f*8):0)*(i%64<8?.4:1)]};
+const eq=v=>v<.5?v*2:1+(v-.5)*.5;
+const gains=d=>{const f=(show['flt'+d]-.5)*2,l=Math.max(0,f),h=Math.max(0,-f),t=eq(show['trim'+d]); return [t*eq(show['low'+d])*(1-cl(l*2)),t*eq(show['mid'+d])*(1-cl(l*2-.8))*(1-cl(h*2-.8)),t*eq(show['hi'+d])*(1-cl(h*2))]};
+const loud=(v,q)=>cl(Math.max(v[0]*q[0],v[1]*q[1]*.62,v[2]*q[2]*.4));
+const off=()=>{const p=fr(D[0].pos-D[1].pos);return p>.5?p-1:p};
+const tell=id=>{const v=val[id],k=kind(id),n=Math.round(Math.abs(v-.5)*200);
+  if(/^(hi|mid|low)$/.test(k)){const d=Math.round(v<.5?-26*(1-2*v):12*(v-.5));return (d>0?'+':'')+d+' dB'}
+  if(k==='trim'){const d=Math.round(v<.5?-40*(1-2*v):18*(v-.5));return (d>0?'+':'')+d+' dB'}
+  if(k==='flt') return n?(v<.5?'lp ':'hp ')+n+'%':'off'; if(k==='xf') return n?`to deck ${v<.5?1:2}, ${n}%`:'centre';
+  if(k==='tmp') return bpm(deck(id)).toFixed(2)+' bpm'; if(k==='brw') return TR[sel()][0]; if(k==='jog') return touch?'hand on':'nudge'; return Math.round(v*100)+'%'};
+const out=d=>show['vol'+d]*Math.min(1,2*(d?show.xf:1-show.xf)); // how much of a deck reaches the speakers
+const level=d=>loud(bands(d,D[d].pos),gains(d))*.92, down=id=>isH(id)||(glow[id]||0)>.1;
+const energy=(d,b,i)=>({intro:.3,verse:.55,build:.7,break:.2,drop:.95})[PART[Math.floor(b/16)%12]]-.2*hash(i+D[d].t*9)*(i%2);
+const armed=d=>D[d].li!=null&&!D[d].loop&&D[d].pos>=D[d].li&&D[d].pos<D[d].li+32;
+const padName=(d,n)=>{const m=D[d].mode; return m===0?'':m===2?(JUMP[n]>0?'+':'')+JUMP[n]:m===6?String(SIZES[n]).replace('0.','.'):''+(n+1)};
+const grabbed=()=>held.filter(i=>turn(i)||/^jog/.test(i)).slice(0,2).map(id=>`${WORD[kind(id)]}${/\d$/.test(id)?' '+(deck(id)+1):''} ${tell(id)}`).join('   ');
+const mmss=s=>`${Math.floor(s/60)}:${String(Math.floor(s%60)).padStart(2,'0')}`, sgn=p=>(p<0?'-':'+')+Math.abs(p).toFixed(2)+'%';
+const hit=(id,x,y,w,h=1,len=0)=>hits.push({id,x,y,w,h,len});
+let clock=0;
+const runDemo=dt=>{clock=(clock+dt)%15; const t=clock,e=x=>{x=cl(x);return x*x*(3-2*x)}, s=t<8?e((t-1.2)/2.8):1-e((t-11)/2.8);
+  val.low0=.5*(1-s);val.low1=.5*s;val.flt0=.5+(t>5&&t<7.6?.34*Math.sin((t-5)/2.6*Math.PI):0);
+  held=(t>1&&t<4.2)||(t>10.8&&t<14)?['low0','low1']:t>5&&t<7.6?['flt0']:t>8.4&&t<10.2?['jog1']:[];
+  D[1].bend=t>8.4&&t<10.2?.13*Math.sin((t-8.4)/1.8*TAU):0};
+
+/* ---------- look 1: vim. a grid of character cells, stock terminal colours ---------- */
+const COLO=[['default','#000000','#aaaaaa','#ffffff'],['blue','#0000aa','#aaaaaa','#ffffff'],['morning','#e4e4e4','#000000','#000000']];
+const BG=0,FG=1,HI=2, MONO='VT323,Menlo,Monaco,Consolas,monospace';
+let theme=0,C=0,R=0,cw=9,ch=18,px=1,G=[],old=[]; const sprites=new Map();
+const sprite=(c,f)=>{
+  const k=f+c; let s=sprites.get(k); if(s) return s;
+  s=document.createElement('canvas'); s.width=cw; s.height=ch; const q=s.getContext('2d'); q.fillStyle=COLO[theme][f+1]; const at=(n,m,l)=>Math.round(n*l/m);
+  if(c.length>1){const n=+c.slice(1);
+    if(c[0]==='u'){const h=at(n,8,ch);q.fillRect(0,ch-h,cw,h)} else if(c[0]==='d') q.fillRect(0,0,cw,at(n,8,ch));
+    else if(c[0]==='h'){const a=at(+c[1],8,cw);q.fillRect(a,0,at(+c[2],8,cw)-a,ch)}
+    else {const z=Math.max(1,Math.round(cw*.36)); for(let i=0;i<8;i++) if(n>>i&1) q.fillRect(Math.round(((i&1)+.5)*cw/2-z/2),Math.round(((i>>1)+.5)*ch/4-z/2),z,z)}
+  } else {const vt=document.fonts.check('16px VT323'); q.font=`${vt?cw/.4:cw/.602}px ${MONO}`;q.textAlign='center';q.fillText(c,cw/2,ch*(vt?.8:.74))}
+  sprites.set(k,s); return s};
+const set=(x,y,c,f=FG,b=BG)=>{if(x>=0&&x<C&&y>=0&&y<R) G[y*C+x]=c+' '+f+b};
+const txt=(x,y,s,f=FG,b=BG)=>{for(let i=0;i<s.length;i++) set(x+i,y,s[i],f,b)};
+const mid=(x,w,y,s,f,b)=>txt(x+((w-s.length)>>1),y,s,f,b);
+const bar=(x,y,w,l,r)=>{for(let i=0;i<w;i++) set(x+i,y,' ',BG,FG); txt(x+1,y,l,BG,FG); txt(x+w-r.length-1,y,r,BG,FG)}; // vim status line
+const key=(x,y,id)=>txt(x,y,CAP[id],isH(id)?BG:HI,isH(id)?HI:BG);
+const word=(id,x,y,s,lit)=>{const p=down(id), rev=p!==!!lit; txt(x,y,s,rev?BG:FG,rev?(p?HI:FG):BG); if(!rev&&CAP[id]&&id!=='shift'){const i=s.indexOf(CAP[id]); if(i>=0) set(x+i,y,CAP[id],HI)} hit(id,x,y,s.length,1)};
+const dots=(x,y,w,h,fn)=>{for(let Y=0;Y<h;Y++)for(let X=0;X<w;X++){let m=0,hot=false; for(let i=0;i<8;i++){const v=fn(X*2+(i&1)+.5-w,Y*4+(i>>1)+.5-h*2); if(v){m|=1<<i;if(v>1)hot=true}} if(m) set(x+X,y+Y,'b'+m,hot?HI:FG)}};
+const knob=(id,x,y)=>{const a=(show[id]*.75+.125)*TAU+Math.PI/2,cx=Math.cos(a),sy=Math.sin(a),on=isH(id);
+  dots(x,y,6,3,(u,v)=>{const r=Math.hypot(u,v),p=u*cx+v*sy>.4&&Math.abs(u*sy-v*cx)<.62; return on?(r<5.2&&!(p&&r<4.6)?2:0):Math.abs(r-4.6)<.55||(p&&r<4.4)?1:0}); hit(id,x,y,6,3)};
+const round=(id,x,y,lit)=>{const rev=down(id)!==!!lit; dots(x,y,6,3,(u,v)=>{const r=Math.hypot(u,v);return rev?r<5.3:Math.abs(r-4.7)<.55}); mid(x,6,y+1,` ${CAP[id]} `,rev?BG:HI,rev?FG:BG); hit(id,x,y,6,3)};
+const fader=(id,x,y,h,v)=>{const on=isH(id),f=on?HI:FG; for(let i=0;i<h;i++){set(x+2,y+i,'|',f);if(on||i%3===0){set(x+1,y+i,'-',f);set(x+3,y+i,'-',f);set(x+2,y+i,'+',f)}}
+  const p=v*(h-1),r=Math.floor(p),e=Math.round((p-r)*8); for(let i=0;i<5;i++){if(e<8) set(x+i,y+r,'u'+(8-e),f); if(e) set(x+i,y+r+1,'d'+e,f)} hit(id,x,y,5,h,h-1)};
+const jog=(d,x,y,w,h)=>{const id='jog'+d,on=isH(id),hand=on&&touch,R0=h*2,rot=fr(D[d].pos/4)*TAU,A=Math.sin(rot),B=-Math.cos(rot),ink=on?2:1;
+  dots(x,y,w,h,(u,v)=>{const r=Math.hypot(u,v); if(r>R0) return 0; const q=r/R0,mark=q>.4&&q<.81&&u*A+v*B>0&&Math.abs(u*B-v*A)<1.2;
+    if(R0-r<1.1||Math.abs(r-R0*.84)<.55||Math.abs(r-R0*.36)<.55) return ink;
+    if(q>.89&&q<.95) return fr((Math.atan2(v,u)-rot)/TAU*20+20)<.4?ink:0;
+    if(q>.38&&q<.82) return hand?(mark?0:2):mark?2:0; return on&&q<.34?2:0});
+  hit(id,x+((w-h*2)>>1),y,h*2,h); const c=y+(h>>1); mid(x,w,c-1,` ${CAP[id]} `,HI); mid(x,w,c,` ${bpm(d).toFixed(1)} `)};
+
+let cmd=''; const wav=d=>TR[D[d].t][0].replace(' ','_')+'.wav';
+const info=(d,y)=>{const t=D[d],s=60/t.bpm,b=Math.floor(t.pos/16),pc=Math.floor(t.pos/LEN*100);
+  bar(0,y,C,`${d+1} ${wav(d).padEnd(16)}${t.on?'   ':'[+]'}  ${TR[t.t][2].padEnd(5)}${bpm(d).toFixed(2)} bpm  ${sgn((speed(d)-1)*100)} of ${String(RANGE[t.rg]).padEnd(3)} ${mmss(t.pos*s)}  -${mmss((LEN-t.pos)*s)}   ${PART[b%12].padEnd(6)} ${Math.floor(t.pos%16/4)+1}.${Math.floor(t.pos%4)+1}   ${(t.loop?'loop '+t.loop.n:'').padEnd(8)}${(t.sync?'sync':'').padEnd(6)}${t.ph?'phones':''}`,`${t.on?'playing':'stopped'}   ${pc<1?'Top':pc>98?'Bot':pc+'%'}`)};
+const over=(d,y)=>{for(let i=0;i<C;i++) set(i,y,'u'+Math.max(1,Math.round(cl(energy(d,i/C*LEN,i))*7)));
+  CUES.forEach((c,n)=>{const x=Math.floor(c/LEN*C); set(x,y,CAP['pad'+d+n],HI); set(x+1,y,' ')}); const p=Math.min(C-2,Math.floor(D[d].pos/LEN*C)); set(p-1,y,' ');set(p,y,'u8',HI);set(p+1,y,' ')};
+const deckAt=(d,x,y,wx,ww)=>{const t=D[d]; for(let j=0;j<29;j++) set(wx,y+j,'~');
+  word('in'+d,x+1,y,'(in)',armed(d)); word('out'+d,x+7,y,'(out)'); word('loop'+d,x+14,y,`(${CAP['loop'+d]} 4beat)`,!!t.loop); word('half'+d,x+25,y,'(<)'); word('dbl'+d,x+29,y,'(>)'); word('sync'+d,x+35,y,'(sync)',t.sync);
+  jog(d,x+2,y+1,40,19); word('shift',x+1,y+19,'(shift)',isH('shift'));
+  round('cue'+d,x+1,y+21,!t.on&&Math.abs(t.pos-t.cue)<.02); mid(x+1,6,y+24,'cue'); round('play'+d,x+1,y+25,t.on); mid(x+1,6,y+28,'play');
+  for(let n=0;n<4;n++) word('mode'+d+n,x+10+n*6,y+22,MODES[n+(t.mode>3?4:0)].padEnd(5).slice(0,5),t.mode%4===n);
+  for(let j=0;j<3;j++) txt(x+9,y+23+j*2,'+-----+-----+-----+-----+'); // pads: one ascii table
+  for(let n=0;n<8;n++){const id='pad'+d+n,X=x+9+(n%4)*6,Y=y+24+(n>>2)*2,p=down(id),l=padName(d,n); set(X,Y,'|');set(X+6,Y,'|'); txt(X+1,Y,(l?CAP[id]+l.padStart(4):`  ${CAP[id]}  `),p?BG:FG,p?HI:BG); if(!p) set(X+(l?1:3),Y,CAP[id],HI); hit(id,X,Y-1,6,2)}
+  key(x+37,y+19,'tmp'+d); txt(x+39,y+19,'tmp'); fader('tmp'+d,x+37,y+21,8,show['tmp'+d])};
+const mixer=(x,y)=>{
+  word('load0',x+8,y+1,'(load)'); knob('brw',x+18,y); word('load1',x+28,y+1,'(load)');
+  const cap=(id,Y,X)=>mid(X,8,Y,isH(id)?tell(id):WORD[id].replace('phones ','ph '),isH(id)?HI:FG);
+  knob('mic',x+1,y+3);cap('mic',y+6,x); knob('hmix',x+1,y+9);cap('hmix',y+12,x); knob('hlev',x+1,y+15);cap('hlev',y+18,x);
+  ['trim','hi','mid','low','flt'].forEach((k,i)=>{const Y=y+3+i*3; [0,1].forEach(d=>{knob(k+d,d?x+25:x+11,Y); if(CAP[k+d]) key(d?x+32:x+9,Y+1,k+d)}); const h=[0,1].filter(d=>isH(k+d)); mid(x+18,6,Y+1,h.length===1?tell(k+h[0]):k==='flt'?'filt':WORD[k],h.length?HI:FG)});
+  [0,1].forEach(d=>{const l=level(d)*15,X=d?x+24:x+17; for(let i=0;i<15;i++){const e=Math.round(cl(l-i)*8); set(X,y+17-i,e?'u'+e:'.')}
+    word('ph'+d,d?x+25:x+11,y+18,`${CAP['ph'+d]} cue`.padEnd(6),D[d].ph); fader('vol'+d,d?x+26:x+11,y+19,7,1-show['vol'+d]); key(d?x+32:x+9,y+22,'vol'+d)});
+  mid(x+18,6,y+22,'volume',isH('vol0')||isH('vol1')?HI:FG);
+  const X=x+11,W=21,p=show.xf*(W-3),on=isH('xf'),f=on?HI:FG; key(x+9,y+27,'xf'); for(let i=0;i<W;i++) set(X+i,y+27,i%(on?2:10)===0?'+':'-',f);
+  for(let i=Math.floor(p);i<=Math.floor(p)+3;i++){const a=Math.round(cl(p-i)*8),b=Math.round(cl(p+3-i)*8); if(b>a) for(const r of [26,27,28]) set(X+i,y+r,'h'+a+b,f)} hit('xf',X,y+26,W,3,W-3);
+  const z=x+34; knob('mast',z+1,y+3);cap('mast',y+6,z); word('mcue',z+1,y+7,'(cue)',mcue);
+  mid(z,8,y+9,'beat fx'); word('fxsel',z,y+10,FX[fx.n].padEnd(8)); txt(z,y+11,'ch'); word('fxch',z+3,y+11,ROUTE[fx.r].padEnd(4)); word('bdn',z,y+12,'(<)'); mid(z+3,3,y+12,BEATS[fx.b]); word('bup',z+6,y+12,'(>)');
+  knob('fxd',z+1,y+14); mid(z,8,y+17,isH('fxd')?tell('fxd'):'depth',isH('fxd')?HI:FG); word('fxon',z+1,y+19,'(N on)',fx.on)};
+const drawVim=()=>{
+  const r=Math.min(3,devicePixelRatio||1),W=Math.round(cv.clientWidth*r),H=Math.round(cv.clientHeight*r),c=Math.max(4,Math.floor(Math.min(W/135,H/86)));
+  if(cv.width!==W||cv.height!==H||c!==cw||px!==r||!C){cv.width=W;cv.height=H;px=r;cw=c;ch=c*2;C=Math.floor(W/cw);R=Math.floor(H/ch);sprites.clear();old=[]}
+  U={x:0,y:0,sx:cw/px,sy:ch/px}; G=Array(C*R).fill('  10');
+  const wh=Math.max(2,(R-36)>>1),yc=2+wh,cx=C>>1,cpb=12,tk=[[],[]]; info(0,0);over(0,1);over(1,yc+wh+1);info(1,yc+wh+2);
+  for(let d=0;d<2;d++){const q=gains(d),base=Math.floor(D[d].pos*cpb); for(let x=0;x<C;x++){const i=base+x-cx; if(i<0) continue; tk[d][x]=i%cpb===0; const l=cl(loud(bands(d,(i+.3)/cpb),q)*1.12)*wh*8; for(let k=0;k<wh;k++){const e=Math.round(cl(l-k*8,0,8)); if(e) set(x,d?yc+1+k:yc-1-k,(d?'d':'u')+e)}}}
+  for(let x=0;x<C;x++) set(x,yc,tk[0][x]&&tk[1][x]?'+':tk[0][x]?"'":tk[1][x]?',':'-',tk[0][x]&&tk[1][x]?HI:FG);
+  for(let k=-wh;k<=wh;k++){set(cx-1,yc+k,' ');set(cx,yc+k,'|',HI);set(cx+1,yc+k,' ')}
+  const Y=yc+wh+3,mw=44,dw=(C-mw-2)>>1,m0=dw+1,r0=m0+mw+1; deckAt(0,(dw-43)>>1,Y,0,dw); mixer(m0+1,Y); deckAt(1,r0+((C-r0-43)>>1),Y,r0,C-r0);
+  for(let j=0;j<29;j++){set(dw,Y+j,'|',BG,FG);set(r0-1,Y+j,'|',BG,FG)}
+  const o=off(),ph=!D[0].on||!D[1].on?'':Math.abs(o)<.02?'beats locked':`deck 2 ${o>0?'late':'early'} ${Math.round(Math.abs(o)*100)}%`, L=Y+29;
+  bar(0,L,C,'deck1',`${Math.floor(D[0].pos)+1},${Math.floor(fr(D[0].pos)*4)+1}`); for(let i=dw-14;i<dw+1;i++) set(i,L,' ',BG,FG); txt(dw-9,L,`${Math.floor(D[0].pos)+1},${Math.floor(fr(D[0].pos)*4)+1}`,BG,FG); txt(m0+1,L,'mixer',BG,FG); txt(r0-2-ph.length,L,ph,BG,FG); txt(r0+1,L,'deck2',BG,FG);
+  for(let i=C-9;i<C;i++) set(i,L,' ',BG,FG); txt(C-8,L,`${Math.floor(D[1].pos)+1},${Math.floor(fr(D[1].pos)*4)+1}`,BG,FG);
+  // command line
+  const M=L+1<R?L+1:R-1; let l=grabbed(); if(l) l=`-- ${held.some(h=>/^jog/.test(h))?(touch?'SCRATCH':'NUDGE'):'TURN'} --  ${l}`; else {if(said){cmd=':'+said;said=''} l=demo?'Demo running. Press any key to take over':cmd||'Hold a key and move the mouse'} txt(0,M,l,demo||cmd[0]===':'&&!grabbed()?FG:HI);
+  if(!grabbed()&&performance.now()%1000<560) set(l.length+1,M,'u8');
+  let X=C; for(const [id,s] of [['look',':winmine'],['theme','`:colo '+COLO[theme][0]],['lock',document.pointerLockElement?'Esc:unlock':':lock mouse']]){X-=s.length+2; txt(X,M,s); hit(id,X,M,s.length,1)}
+  if(!old.length){g.setTransform(1,0,0,1,0,0);g.fillStyle=COLO[theme][1];g.fillRect(0,0,cv.width,cv.height)}
+  for(let i=0;i<G.length;i++){const s=G[i]; if(s===old[i]) continue; const x=(i%C)*cw,y=Math.floor(i/C)*ch,n=s.length,c=s.slice(0,n-3); g.fillStyle=COLO[theme][+s[n-1]+1]; g.fillRect(x,y,cw,ch); if(c!==' ') g.drawImage(sprite(c,+s[n-2]),x,y)} old=G};
+
+/* ---------- look 2: minesweeper. an 800 x 500 pixel desktop, scaled up with hard pixels ---------- */
+const GR='#c0c0c0',DK='#808080',WH='#ffffff',BK='#000000',NUM=['','#0000ff','#008000','#ff0000','#000080','#800000','#008080','#000000','#808080'];
+const lo=document.createElement('canvas'), m=lo.getContext('2d'); const hi=document.createElement('canvas'), hq=hi.getContext('2d'); let ms=1,DW=800,DH=500;
+const F=(c,x,y,w,h)=>{m.fillStyle=c;m.fillRect(Math.round(x),Math.round(y),Math.round(w),Math.round(h))};
+const face=(b,z)=>`${b?'bold ':''}${z}px "Pixelated MS Sans Serif","MS Sans Serif",Tahoma,Geneva,sans-serif`;
+const S=(s,x,y,c=BK,a='left',b=0,z=11)=>{m.font=face(b,z);const w=Math.round(m.measureText(s).width),X=Math.round(a==='center'?x-w/2:a==='right'?x-w:x);m.textAlign='left';m.textBaseline='alphabetic';m.fillStyle=c;m.fillText(s,X,Math.round(y));return [X,w]};
+// label with its key underlined, the way windows marks a shortcut
+const SK=(k,s,x,y,on)=>{m.font=face(0,11);const t=k+'  '+s,w=Math.round(m.measureText(t).width),kw=Math.round(m.measureText(k).width),X=Math.round(x-w/2);if(on)F('#000080',X-2,y-9,w+4,12);S(t,X,y,on?WH:BK);F(on?WH:BK,X,y+1,kw-1,1)};
+const bevel=(x,y,w,h,t,up=true)=>{const a=up?WH:DK,b=up?DK:WH;for(let i=0;i<t;i++){F(a,x+i,y+i,w-i*2-1,1);F(a,x+i,y+i,1,h-i*2-1);F(b,x+i+1,y+h-1-i,w-i*2-1,1);F(b,x+w-1-i,y+i+1,1,h-i*2-1)}};
+const tile=(x,y,w,h,t=2)=>{F(GR,x,y,w,h);bevel(x,y,w,h,t)};
+const open=(x,y,w,h,c=GR)=>{F(c,x,y,w,h);F(DK,x,y,w,1);F(DK,x,y,1,h)}; // a cleared square
+const check=(x,y,w,h)=>{F(WH,x,y,w,h);m.fillStyle=GR;for(let j=0;j<h;j++)for(let i=j%2;i<w;i+=2)m.fillRect(x+i,y+j,1,1)};
+const push=(id,x,y,w,h,s,lit)=>{const p=down(id),k=CAP[id]&&id!=='shift',o=p?1:0; if(p){F(GR,x,y,w,h);F(BK,x,y,w,1);F(BK,x,y,1,h);F(DK,x+1,y+1,w-2,1);F(DK,x+1,y+1,1,h-2);F(WH,x,y+h-1,w,1);F(WH,x+w-1,y,1,h)} else if(lit){check(x,y,w,h);bevel(x,y,w,h,2,false)} else tile(x,y,w,h);
+  const by=y+Math.round(h/2)+4+o; k?SK(CAP[id],s,x+w/2+o,by):S(s,x+w/2+o,by,BK,'center'); hit(id,x,y,w,h)};
+const disc=(cx,cy,r,c)=>{m.fillStyle=c;for(let y=-r;y<=r;y++){const w=Math.round(Math.sqrt(r*r+r*.8-y*y));m.fillRect(cx-w,cy+y,w*2+1,1)}};
+const line=(x0,y0,x1,y1,t,c)=>{m.fillStyle=c;const n=Math.ceil(Math.max(Math.abs(x1-x0),Math.abs(y1-y0)))||1;for(let i=0;i<=n;i++)m.fillRect(Math.round(x0+(x1-x0)*i/n-t/2),Math.round(y0+(y1-y0)*i/n-t/2),t,t)};
+const focus=(x,y,w,h)=>{m.fillStyle=BK;for(let i=0;i<w;i+=2){m.fillRect(x+i,y,1,1);m.fillRect(x+i,y+h-1,1,1)}for(let i=0;i<h;i+=2){m.fillRect(x,y+i,1,1);m.fillRect(x+w-1,y+i,1,1)}};
+const nob=(id,x,y,r)=>{const on=isH(id),a=(show[id]*.75+.375)*TAU; m.save();m.beginPath();m.moveTo(x-r-3,y+r+3);m.lineTo(x-r-3,y-r-3);m.lineTo(x+r+3,y-r-3);m.closePath();m.clip();disc(x,y,r,on?DK:WH);m.restore();m.save();m.beginPath();m.moveTo(x-r-3,y+r+4);m.lineTo(x+r+4,y+r+4);m.lineTo(x+r+4,y-r-3);m.closePath();m.clip();disc(x,y,r,on?WH:DK);m.restore();
+  disc(x,y,r-2,on?WH:GR);line(x+Math.cos(a)*r*.2,y+Math.sin(a)*r*.2,x+Math.cos(a)*(r-3),y+Math.sin(a)*(r-3),2,on?'#0000ff':BK); for(const t of [.125,.5,.875]){const b=(t+.25)*TAU;F(BK,x+Math.cos(b)*(r+2.5),y+Math.sin(b)*(r+2.5),1,1)} if(on)focus(x-r-3,y-r-3,r*2+7,r*2+7); hit(id,x-r-2,y-r-2,r*2+5,r*2+5)};
+const track=(id,x,y,len,v,flat)=>{const on=isH(id),q=Math.round(v*len); for(let i=0;i<=10;i++){const k=Math.round(i*len/10),l=i%5?3:5;flat?F(BK,x+k,y+11,1,l):F(BK,x+11,y+k,l,1)}
+  if(flat){F(DK,x-4,y-2,len+8,1);F(BK,x-4,y-1,len+8,1);F(WH,x-4,y+1,len+9,1);tile(x+q-5,y-9,11,19);if(on)focus(x+q-3,y-7,7,15);hit(id,x-8,y-10,len+16,21,len)} else {F(DK,x-2,y-4,1,len+8);F(BK,x-1,y-4,1,len+8);F(WH,x+1,y-4,1,len+9);tile(x-9,y+q-5,19,11);if(on)focus(x-7,y+q-3,15,7);hit(id,x-10,y-8,21,len+16,len)}};
+// red led counter
+const SEG={'0':'abcdef','1':'bc','2':'abged','3':'abgcd','4':'fgbc','5':'afgcd','6':'afgedc','7':'abc','8':'abcdefg','9':'abfgcd','-':'g',' ':''},RECT={a:[2,1,7,2],g:[2,10,7,2],d:[2,19,7,2],f:[1,2,2,8],b:[8,2,2,8],e:[1,12,2,8],c:[8,12,2,8]};
+const ledW=s=>[...s].reduce((a,c)=>a+(/[.:]/.test(c)?4:12),2);
+const led=(s,x,y)=>{const w=ledW(s);bevel(x-1,y-1,w+2,24,1,false);F(BK,x,y,w,22);x+=1;for(const c of s){if(/[.:]/.test(c)){if(c===':'){F('#ff0000',x+1,y+6,2,2);F('#ff0000',x+1,y+14,2,2)}else F('#ff0000',x+1,y+19,2,2);x+=4;continue}for(const k in RECT){const [a,b,w1,h1]=RECT[k];if(SEG[c].includes(k))F('#ff0000',x+a,y+b,w1,h1);else{m.fillStyle='#800000';for(let j=0;j<h1;j++)for(let i=(j+a+b)%2;i<w1;i+=2)m.fillRect(x+a+i,y+b+j,1,1)}}x+=12}};
+const mine=(x,y,r,rot,c=BK)=>{for(let i=0;i<4;i++){const a=rot+i*Math.PI/4,k=r*(i%2?1.2:1.32);line(x-Math.cos(a)*k,y-Math.sin(a)*k,x+Math.cos(a)*k,y+Math.sin(a)*k,r>20?4:1,c)}disc(x,y,r,c)};
+const flag=(x,y)=>{F('#ff0000',x+4,y+2,2,5);F('#ff0000',x+2,y+3,2,3);F(BK,x+6,y+2,1,7);F(BK,x+3,y+9,6,1)};
+const smiley=(x,y)=>{const o=off(),both=D[0].on&&D[1].on&&out(0)>.05&&out(1)>.05,a=Math.abs(o),st=touch||held.some(turn)?'ooh':both&&a>.12?'dead':both&&a<.03?'cool':'smile';
+  F(DK,x-1,y-1,28,28);tile(x,y,26,26);const c=x+13,d=y+13;disc(c,d,9,BK);disc(c,d,8,'#ffff00');
+  if(st==='dead'){for(const e of [-4,3]){for(let i=0;i<3;i++){F(BK,c+e+i-1,d-4+i,1,1);F(BK,c+e+1-i,d-4+i,1,1)}}F(BK,c-3,d+3,7,1);F(BK,c-4,d+4,1,1);F(BK,c+4,d+4,1,1)}
+  else if(st==='cool'){F(BK,c-8,d-4,17,1);F(BK,c-5,d-4,4,3);F(BK,c+2,d-4,4,3);F(BK,c-4,d-1,2,1);F(BK,c+3,d-1,2,1);F(BK,c-3,d+4,7,1);F(BK,c-4,d+3,1,1);F(BK,c+4,d+3,1,1)}
+  else {F(BK,c-4,d-4,2,2);F(BK,c+3,d-4,2,2);if(st==='ooh'){disc(c,d+3,2,BK);F('#ffff00',c-1,d+2,3,3)}else{F(BK,c-3,d+4,7,1);F(BK,c-4,d+3,1,1);F(BK,c+4,d+3,1,1);F(BK,c-5,d+2,1,1);F(BK,c+5,d+2,1,1)}}};
+
+const field=(x,y)=>{ // the two tracks as a minefield: played squares are cleared
+  bevel(x-3,y-3,774,82,3,false); [0,1].forEach(d=>{const t=D[d],Y=d?y+64:y,at=Math.floor(t.pos/8);
+    for(let i=0;i<64;i++){const X=x+i*12,n={intro:1,break:2,verse:3,build:4,drop:5}[PART[Math.floor(i/2)%12]],cue=CUES.includes(i*8);
+      if(i===at){open(X,Y,12,12,'#ff0000');mine(X+6,Y+6,3,0)} else if(i<at){open(X,Y,12,12);cue?flag(X+1,Y+1):S(''+n,X+6.5,Y+10,NUM[n],'center',1)} else {tile(X,Y,12,12,1);if(cue)flag(X+1,Y+1)}}});
+  F(GR,x,y+12,768,52); const cx=x+384; [0,1].forEach(d=>{const t=D[d],q=gains(d),b0=Math.floor(t.pos*16);for(let i=-192;i<192;i++){const k=b0+i;if(k<0)continue;const X=cx+i*2,h=Math.round(cl(loud(bands(d,k/16),q)*1.12)*23);if(k%16===0)F(DK,X,d?y+38:y+12,1,26);if(h)F(i<0?DK:NUM[d+1],X,d?y+38:y+38-h,2,h)}});
+  F(BK,x,y+37,768,1);F(BK,cx-1,y+12,2,52)};
+const deckM=(d,x,y)=>{const t=D[d],h=272; bevel(x,y,268,h,2,false);x+=2;y+=2;
+  [['in','In',28,armed(d)],['out','Out',30],['loop','4 beat',60,!!t.loop],['half','<',20],['dbl','>',20],['sync','Sync',40,t.sync]].reduce((a,[k,s,w,l])=>{push(k+d,a,y+4,w,18,s,l);return a+w+(k==='loop'||k==='dbl'?16:6)},x+6);
+  // the record is the mine; put your hand on it and the square goes red
+  const cx=x+132,cy=y+101,on=isH('jog'+d),hand=on&&touch,rot=fr(t.pos/4)*TAU; open(x+56,y+26,152,150,hand?'#ff0000':GR); mine(cx,cy,54,rot);
+  m.fillStyle=DK;for(const r of [49,42,35]){for(let a=0;a<TAU;a+=1/r){if((a+rot*0)%.9<.62)m.fillRect(Math.round(cx+Math.cos(a)*r),Math.round(cy+Math.sin(a)*r),1,1)}}
+  line(cx+Math.cos(rot-Math.PI/2)*27,cy+Math.sin(rot-Math.PI/2)*27,cx+Math.cos(rot-Math.PI/2)*50,cy+Math.sin(rot-Math.PI/2)*50,3,WH); F(WH,cx-34,cy-34,9,9);
+  disc(cx,cy,23,on?WH:GR);S(CAP['jog'+d],cx,cy-2,NUM[d+1],'center',1,22);S(bpm(d).toFixed(1),cx,cy+12,BK,'center');if(on)focus(x+59,y+29,147,145);hit('jog'+d,cx-56,cy-56,113,113);
+  push('shift',x+6,y+156,42,18,'Shift',isH('shift'));
+  push('cue'+d,x+6,y+182,42,40,'Cue',!t.on&&Math.abs(t.pos-t.cue)<.02);push('play'+d,x+6,y+226,42,40,t.on?'Stop':'Play',t.on);
+  const M=['Cue','FX 1','Jump','Smpl','Keys','FX 2','Loop','Shift'];for(let n=0;n<4;n++)push('mode'+d+n,x+56+n*38,y+180,38,16,M[n+(t.mode>3?4:0)],t.mode%4===n);
+  for(let n=0;n<8;n++){const id='pad'+d+n,X=x+56+(n%4)*38,Y=y+198+(n>>2)*35,p=down(id),l=padName(d,n)||''+(n+1);p?open(X,Y,38,35):tile(X,Y,38,35,3);S(l,X+21,Y+(l.length>1?23:26),NUM[n+1],'center',1,l.length>1?11:22);S(CAP[id],X+5,Y+13);hit(id,X,Y,38,35)}
+  SK(CAP['tmp'+d],'Tempo',x+236,y+172,isH('tmp'+d));track('tmp'+d,x+232,y+188,70,show['tmp'+d])};
+const mixM=(x,y)=>{bevel(x,y,234,272,2,false);const c=x+117;
+  push('load0',c-70,y+6,44,18,'Load');push('load1',c+27,y+6,44,18,'Load');nob('brw',c,y+16,9);
+  const small=(id,X,Y,s)=>{nob(id,X,Y,10);S(isH(id)?tell(id):s,X,Y+23,BK,'center')};small('mic',x+25,y+46,'Mic');small('hmix',x+25,y+102,'Ph mix');small('hlev',x+25,y+158,'Phones');small('mast',x+209,y+46,'Master');push('mcue',x+190,y+74,38,16,'Cue',mcue);
+  [['trim','Trim'],['hi','High'],['mid','Mid'],['low','Low'],['flt','Filter']].forEach(([k,s],i)=>{const Y=y+44+i*29;[0,1].forEach(d=>{const X=d?c+38:c-38,id=k+d;nob(id,X,Y,11);if(CAP[id]){const K=d?X+20:X-20;if(isH(id))F('#000080',K-5,Y-6,11,13);S(CAP[id],K+.5,Y+4,isH(id)?WH:BK,'center',1)}});const h=[0,1].filter(d=>isH(k+d));S(h.length===1?tell(k+h[0]).replace(' dB',''):s,c,Y+4,BK,'center')});
+  [0,1].forEach(d=>{const l=level(d)*17,X=d?c+17:c-21;for(let i=0;i<17;i++)F(i<l?(i>14?'#ff0000':NUM[d+1]):DK,X,y+168-i*8,4,6);const Z=d?c+38:c-38;push('ph'+d,Z-20,y+178,40,16,'Cue',D[d].ph);track('vol'+d,Z,y+206,30,1-show['vol'+d]);SK2('vol'+d,d?Z+20:Z-20,y+225)});
+  S('Volume',c,y+225,BK,'center'); SK2('xf',c-62,y+254);track('xf',c-44,y+250,88,show.xf,true);
+  S('Beat FX',x+209,y+106,BK,'center',1);F(WH,x+186,y+111,46,17);bevel(x+186,y+111,46,17,1,false);S(FX[fx.n],x+189,y+123);tile(x+218,y+113,12,13,1);F(BK,x+221,y+118,6,1);F(BK,x+222,y+119,4,1);F(BK,x+223,y+120,2,1);hit('fxsel',x+186,y+111,46,17);
+  push('fxch',x+186,y+131,46,16,'Ch '+ROUTE[fx.r]);push('bdn',x+186,y+150,13,15,'<');S(BEATS[fx.b],x+208,y+162,BK,'center');push('bup',x+219,y+150,13,15,'>');nob('fxd',x+209,y+181,10);S(isH('fxd')?tell('fxd'):'Depth',x+209,y+204,BK,'center');push('fxon',x+188,y+210,42,18,'On',fx.on)};
+const SK2=(id,x,y)=>{if(isH(id))F('#000080',x-5,y-10,11,13);S(CAP[id],x+.5,y,isH(id)?WH:BK,'center',1)};
+const drawMine=()=>{
+  const r=devicePixelRatio||1,W=Math.round(cv.clientWidth*r),H=Math.round(cv.clientHeight*r),fitS=Math.min(W/800,H/500); ms=fitS; if(cv.width!==W||cv.height!==H){cv.width=W;cv.height=H}
+  DW=Math.ceil(W/ms);DH=Math.ceil(H/ms); if(lo.width!==DW||lo.height!==DH){lo.width=DW;lo.height=DH} const X=Math.max(2,(DW-796)>>1),Y=Math.max(1,(DH-28-468)>>1),k=ms/r; U={x:X*k,y:Y*k,sx:k,sy:k};
+  m.setTransform(1,0,0,1,0,0);F('#3a6ea5',0,0,DW,DH);m.setTransform(1,0,0,1,X,Y);
+  // window, title bar, menu
+  F(GR,0,0,796,468);bevel(0,0,796,468,1);F(BK,0,467,796,1);F(BK,795,0,1,468);bevel(1,1,794,466,1);const tg=m.createLinearGradient(3,0,793,0);tg.addColorStop(0,'#0a246a');tg.addColorStop(1,'#a6caf0');m.fillStyle=tg;m.fillRect(3,3,790,18);
+  F(GR,5,5,14,14);mine(12,12,4,0);S('Decks',23,16,WH,'left',1);['_','□','x'].forEach((s,i)=>{const a=743+i*16+(i===2?2:0);tile(a,5,16,14,1);if(i===0)F(BK,a+4,15,6,2);else if(i===1){F(BK,a+3,7,9,9);F(GR,a+4,9,7,6)}else{line(a+5,9,a+10,14,1,BK);line(a+10,9,a+5,14,1,BK);F(BK,a+6,9,1,1)}});
+  ['Game','Deck','Mixer','Help'].reduce((a,s)=>{const [q,w]=S(s,a,33);F(BK,q,34,6,1);return a+w+14},9);
+  // counters and face
+  bevel(6,40,784,38,2,false);[0,1].forEach(d=>{const t=D[d],left=(LEN-t.pos)*60/t.bpm,B1=bpm(d).toFixed(1).padStart(5),B2=mmss(left),a=ledW(B1),b=ledW(B2),x0=d?782-a:14,x1=d?x0-8-b:x0+a+8;led(B1,x0,48);led(B2,x1,48);
+    const tx=d?x1-10:x1+b+10,al=d?'right':'left',pt=Math.floor(t.pos/16);S(TR[t.t][0],tx,57,NUM[d+1],al,1);S(`${TR[t.t][2]}   ${sgn((speed(d)-1)*100)}   ${PART[pt%12]} ${Math.floor(t.pos%16/4)+1}.${Math.floor(t.pos%4)+1}${t.loop?'   loop '+t.loop.n:''}`,tx,71,BK,al)});
+  smiley(385,46); field(14,84); deckM(0,6,167);mixM(281,167);deckM(1,522,167);
+  // status bar
+  const o=off(),ph=!D[0].on||!D[1].on?'':Math.abs(o)<.02?'Beats locked':`Deck 2 ${o>0?'late':'early'} ${Math.round(Math.abs(o)*100)}%`;let l=grabbed();if(!l){if(said){cmd=':'+said;said=''}l=demo?'Demo running. Press any key to take over.':cmd.slice(1)||'Hold a key and move the mouse'}
+  [[6,390,l],[398,140,'Next: '+TR[sel()][0]],[540,130,ph],[672,118,document.pointerLockElement?'Esc frees the mouse':'Click to lock mouse']].forEach(([a,w,s])=>{bevel(a,443,w,19,1,false);S(s,a+6,456)});hit('lock',672,443,118,19);
+  // taskbar
+  m.setTransform(1,0,0,1,0,DH-28);F(GR,0,0,DW,28);F(WH,0,1,DW,1);tile(2,4,56,22,2);mine(14,15,4,0);S('Start',23,19,BK,'left',1);check(66,4,150,22);bevel(66,4,150,22,2,false);S('Decks',76,19,BK,'left',1);tile(220,4,150,22,2);S('vim',230,18);
+  bevel(DW-66,4,64,22,1,false);S(new Date().toLocaleTimeString([],{hour:'numeric',minute:'2-digit'}),DW-34,19,BK,'center');hit('look',220-X,DH-24-Y,150,22);
+  // enlarge to a whole multiple with hard pixels, then ease down to the exact size, so pixels stay even
+  const n=Math.max(1,Math.ceil(ms)); if(hi.width!==DW*n||hi.height!==DH*n){hi.width=DW*n;hi.height=DH*n} hq.imageSmoothingEnabled=false;hq.drawImage(lo,0,0,DW*n,DH*n);
+  g.setTransform(1,0,0,1,0,0);g.imageSmoothingEnabled=true;g.drawImage(hi,0,0,DW*ms,DH*ms)};
+
+/* ---------- loop ---------- */
+let look=0; const LOOKS=[drawVim,drawMine];
+const setTheme=n=>{theme=n%COLO.length;sprites.clear();old=[]};
+const setLook=n=>{look=n;C=0;old=[];cv.width=0};
+const route=()=>setLook(location.hash==='#winmine'?1:0); addEventListener('hashchange',route); route();
+Promise.all(['16px VT323','11px "Pixelated MS Sans Serif"','bold 11px "Pixelated MS Sans Serif"'].map(f=>document.fonts.load(f))).catch(()=>{}).then(()=>{sprites.clear();old=[]});
+let last=performance.now();
+const frame=t=>{const dt=Math.min(.05,(t-last)/1000); last=t; if(demo) runDemo(dt);
+  D.forEach((d,i)=>{const h=isH('jog'+i),b0=d.pos;
+    if(h&&touch){d.rate=d.hv/Math.max(dt,.004)*(60/d.bpm);d.pos+=d.hv} else {const to=(d.on?speed(i):0)+(h?d.bend:0);d.rate+=(to-d.rate)*(1-Math.exp(-dt/(d.on?.09:.28)));d.pos+=d.rate*dt*d.bpm/60;if(!demo)d.bend*=Math.exp(-dt/.12)} d.hv=0;
+    const l=d.loop; if(l&&b0<l.s+l.n&&d.pos>=l.s+l.n) d.pos-=l.n; else if(l&&d.pos>=l.s+l.n) d.pos=l.s+fr(d.pos)%l.n; d.pos=d.pos<0?0:d.pos>=LEN?d.pos-LEN:d.pos});
+  for(const k in val) show[k]+=(val[k]-show[k])*(1-Math.exp(-dt/.028)); for(const k in glow) glow[k]*=Math.exp(-dt/.12);
+  hits=[]; LOOKS[look](); requestAnimationFrame(frame)};
+requestAnimationFrame(frame);
+}
+</script>
+</body>
+</html>
